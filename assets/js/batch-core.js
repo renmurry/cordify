@@ -110,7 +110,12 @@
     }
     const a = r[cfg.lat], b = r[cfg.lon];
     if (BLANK(a) && BLANK(b)) return { empty: true };
-    if (BLANK(a) || BLANK(b)) return { error: BLANK(a) ? "latitude is missing" : "longitude is missing" };
+    if (BLANK(a) || BLANK(b)) {
+      // Both values typed into one cell of the two (26.5, 94.83 in the Latitude column).
+      const p = readPair(String(BLANK(a) ? b : a));
+      if (p.lat !== undefined) return p;
+      return { error: BLANK(a) ? "latitude is missing" : "longitude is missing" };
+    }
     const la = readOne(String(a), "lat"), lo = readOne(String(b), "lon");
     if (la.value !== undefined && lo.value !== undefined) return { lat: la.value, lon: lo.value, precision: Math.max(la.precision, lo.precision) };
     // Swapped columns?
@@ -127,6 +132,36 @@
     if (r.lat == null || ![ "fixed", "choose", "ok" ].includes(r.status)) return { kind: null, note: notes.join("; ") || "no reading fits the area" };
     if (r.status === "ok" && !notes.length) notes.push("stray marks tidied up");
     return { kind: r.status === "choose" ? "check" : "fixed", note: notes.join("; ") };
+  }
+
+  // How a column is typed: "DD", "DDM" or "DMS", when at least 85% of its readable values
+  // (and at least 5) are typed that way; otherwise null. texts: one value's text per row
+  // (the latitude cell, or the first part of a pair cell).
+  function formatOf(text) {
+    const sp = R.splitCell(String(text ?? ""));   // a pair typed in one cell: its first value
+    let t = sp.parts && sp.parts.length === 2 ? sp.parts[0].text : R.cleanText(String(text ?? "")).text;
+    if (!t.includes(".")) t = t.replace(/(\d),(\d)/g, "$1.$2");   // a decimal comma
+    const n = (t.match(/\d+(?:\.\d+)?/g) || []).length;
+    return n === 1 ? "DD" : n === 2 ? "DDM" : n === 3 ? "DMS" : null;
+  }
+  function columnFormat(texts) {
+    const count = new Map();
+    let total = 0;
+    for (const t of texts) {
+      const f = formatOf(t);
+      if (!f) continue;
+      total++;
+      count.set(f, (count.get(f) || 0) + 1);
+    }
+    if (total < 5) return null;
+    const [ fmt, n ] = [ ...count ].sort((x, y) => y[1] - x[1])[0];
+    return n >= 0.85 * total ? fmt : null;
+  }
+  // The latitude text of a row, for columnFormat.
+  function latText(r, cfg) {
+    if (cfg.mode !== "one") return String(r[cfg.lat] ?? "");
+    const s = R.splitCell(String(r[cfg.one] ?? ""));
+    return s.parts && s.parts[0] ? s.parts[0].text : "";
   }
 
   // Converted rows that qualityChecks found far from the rest of the sheet.
@@ -406,7 +441,7 @@
 
   return {
     EMPTY, OK, FAILED, MISTYPED, BLANK, readOne, readPair, readRow, statusOf, rawOf, detect,
-    precisionOf, qualityChecks, repairOutcome, farRows, farGuess, STATUS_COLS, kindOf, nice,
+    precisionOf, qualityChecks, repairOutcome, farRows, farGuess, columnFormat, latText, STATUS_COLS, kindOf, nice,
     parseCsvRecord, splitCsvRecords, sniffDelimiter, csvCell, recordEnds, outCols, gridCells, datesAsText
   };
 });

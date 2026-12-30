@@ -183,5 +183,18 @@ expect("dates: a CSV keeps the date as it was typed", caoa[1][0] === "3/15/2026"
   expect("farRows picks only the far ones", same(B.farRows(checks), [ 3 ]));
 }
 
+/* ---------- both values in one of the two cells; how a column is typed ---------- */
+
+{
+  const r2 = B.readRow([ "26.5, 94.833333", "" ], { mode: "two", lat: 0, lon: 1 });
+  expect("both values typed into the latitude cell", r2.lat === 26.5 && r2.lon === 94.833333, r2);
+  expect("one value alone is still missing its partner", B.readRow([ "26.5", "" ], { mode: "two", lat: 0, lon: 1 }).error === "longitude is missing");
+  const dms = Array(9).fill(`25°40'29" N`).concat([ "25.67" ]);
+  expect("a column typed in DMS", B.columnFormat(dms) === "DMS");
+  expect("a column typed in decimal degrees, decimal commas too", B.columnFormat([ "25.6", "25,7", "2.5735E+01", "26.1", "26.2", "26.3" ]) === "DD");
+  expect("a mixed column has no one format", B.columnFormat([ "25.6", "25.7", "25.8", `25°40'29"`, `25°40'29"`, `25°40.5'` ]) === null);
+  expect("too few values to judge", B.columnFormat([ "25.6", "25.7" ]) === null);
+}
+
 console.log(`\nbatch-core: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

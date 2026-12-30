@@ -26,7 +26,8 @@
   const VILLAGE_MIN_POINTS = 3;
   const CLEAR_WIN = 2.5;           // best reading this much cheaper than the next = clear winner
   const FAR_FROM_VILLAGE_KM = 10;
-  const ESTIMATE_TRUST_KM = 30;    // no boundary file: a correctly typed point this close to the estimated area is kept
+  const ESTIMATE_TRUST_KM = 30;
+  const FORMAT_MISMATCH = 2.25;    // a reading in another format than the rest of its column (per value)    // no boundary file: a correctly typed point this close to the estimated area is kept
   const REF_MATCH_KM = 5;          // a clean point this close to its village's known location agrees with it
   const HABIT_MIN_ROWS = 3;        // rows typed the same way before their common reading is used for all of them
   const HABIT_SHARE = 0.5;         // ...and the share of them that must already read best that way
@@ -54,6 +55,38 @@
       .replace(/\bL\s?ONG(?:ITUDE)?\b\.?\s*:?|\bLON\b\.?\s*:?|\bLNG\b\.?\s*:?/g, " ");
     if (s !== before) {
       notes.push({ text: "labels removed", cost: 0 });
+    }
+    // A degree sign broken by the wrong text encoding (a UTF-8 file opened as ANSI): Â° -> °
+    if (/Â(?=°)/.test(s)) {
+      s = s.replace(/Â(?=°)/g, "");
+      notes.push({ text: "broken degree sign read as °", cost: 0 });
+    }
+    // Scientific notation kept as text (Excel): 2.596667E+01 -> 25.96667
+    let sci = false;
+    s = s.replace(/(\d+(?:\.\d+)?)E([+-]\d{1,3})(?![\d.])/g, (m, a, e) => {
+      const v = +a * Math.pow(10, +e);
+      if (!Number.isFinite(v)) return m;
+      sci = true;
+      return String(+v.toPrecision(15));
+    });
+    if (sci) {
+      notes.push({ text: "scientific notation read as a number", cost: 0 });
+    }
+    // Brackets around a pair: (25.6631, 94.47)
+    if (/^\s*[([{]/.test(s) && /[)\]}]\s*$/.test(s)) {
+      s = s.replace(/^\s*[([{]\s*/, "").replace(/\s*[)\]}]\s*$/, "");
+      notes.push({ text: "brackets removed", cost: 0 });
+    }
+    // Letters, words or colons for the marks: 25d43m54s, 25 deg 43 min 54 sec, 25:43:54 -> 25°43'54"
+    const marks = s;
+    s = s.replace(/(\d)\s*(?:DEGREES?|DEGS?|D)(?=\s*\d)/g, "$1°")
+      .replace(/(°\s*\d+(?:\.\d+)?)\s*(?:MINUTES?|MINS?|M)(?![A-Z])/g, "$1'")
+      .replace(/('\s*\d+(?:\.\d+)?)\s*(?:SECONDS?|SECS?)(?![A-Z])/g, '$1"')
+      .replace(/('\s*\d+(?:\.\d+)?)S(?=\s*[NSEW](?![A-Z]))/g, '$1"')
+      .replace(/(^|[^\d:])(\d{1,3}):(\d{1,2}(?:\.\d+)?)(?::(\d{1,2}(?:\.\d+)?))?(?![\d:])/g,
+        (m, pre, d, mi, se) => se !== undefined ? `${pre}${d}°${mi}'${se}"` : `${pre}${d}°${mi}'`);
+    if (s !== marks) {
+      notes.push({ text: "letters or colons read as ° ' \" marks", cost: 0 });
     }
     // "N." / ".N" around hemisphere letters
     s = s.replace(/([NSEW])\./g, "$1 ").replace(/\.([NSEW])\b/g, " $1");
@@ -139,6 +172,15 @@
     let s = cleaned.text.trim();
     if (!s || /^[-–—_.\s]*$/.test(s) || /^(NIL|NA|N\.A|NONE|NULL)$/.test(s)) {
       return { parts: [], notes, empty: true };
+    }
+    // 25.79/93.78: a slash between the two values
+    s = s.replace(/(\d)\s*\/\s*(?=[-+]?\d)/g, "$1,");
+    // Each value typed twice (26.08861 26.088612 94.729061 94.72): keep the more precise copy.
+    const toks = s.split(/[\s;,]+/).filter(Boolean);
+    if (toks.length === 4 && toks.every(t => /^[-+]?\d+\.\d+$/.test(t)) && Math.abs(toks[0] - toks[1]) < 0.01 && Math.abs(toks[2] - toks[3]) < 0.01 && Math.abs(toks[0] - toks[2]) >= 0.01) {
+      const longer = (a, b) => a.length >= b.length ? a : b;
+      s = `${longer(toks[0], toks[1])}, ${longer(toks[2], toks[3])}`;
+      notes.push({ text: "each value was typed twice; the more precise copy kept", cost: 0.5 });
     }
     let chunks = s.split(/\n|;|,/).map(t => t.trim()).filter(Boolean);
     let elevation = false;
@@ -325,7 +367,11 @@
     const out = [];
     const hemiNeg = part.hemi === "S" || part.hemi === "W";
     for (const r of base) {
-      if (pp.sign === -1 || hemiNeg) {
+      if (pp.sign === -1 && !part.hemi) {
+        out.push({ ...r, value: -r.value });
+        // A minus typed by mistake (a dash before the number): offered, at a cost.
+        if (r.value !== 0) out.push({ ...r, cost: r.cost + 1, notes: r.notes.concat("minus sign ignored") });
+      } else if (pp.sign === -1 || hemiNeg) {
         out.push({ ...r, value: -r.value });
       } else if (pp.sign === 1 || part.hemi) {
         out.push(r);
@@ -509,7 +555,7 @@
   }
 
   // Wrong degree digit: 29.84 -> 26.84. Only tried when nothing else fits.
-  function digitFixPairs(prep, features, bbox, limit = 40) {
+  function digitFixPairs(prep, features, bbox, limit = 40, nearFn = null) {
     const base = pairsFor(prep, null).sort((a, b) => a.cost - b.cost).slice(0, limit);
     const out = [];
     for (const p of base) {
@@ -528,9 +574,9 @@
             if (lat < bbox[1] || lat > bbox[3] || lon < bbox[0] || lon > bbox[2]) {
               continue;
             }
-            const f = featureAt(features, lon, lat);
+            const f = featureAt(features, lon, lat) || (nearFn && nearFn(lon, lat));
             if (f) {
-              out.push({ ...p, lat, lon, cost: p.cost + 3, notes: p.notes.concat(`${role}: degree digit changed ${deg}→${nd}`), digitFix: true, feature: f.index });
+              out.push({ ...p, lat, lon, cost: p.cost + 3 + (f.near ? 1 : 0), notes: p.notes.concat(`${role}: degree digit changed ${deg}→${nd}`, f.near ? [ "just outside the estimated area" ] : []), digitFix: true, feature: f.index });
             }
           }
         }
@@ -540,7 +586,7 @@
   }
 
   function dedupe(cands) {
-    cands.sort((a, b) => a.cost - b.cost);
+    cands.sort((a, b) => a.cost + (a.fmtCost || 0) - b.cost - (b.fmtCost || 0));
     const out = [];
     for (const c of cands) {
       if (!out.some(o => km(o.lat, o.lon, c.lat, c.lon) < DEDUPE_KM)) {
@@ -561,7 +607,8 @@
    * rows: [{ id, text } or { id, latText, lonText }, with optional group, village]
    * opts: { features: built features, groupFeatures: { group: [featureIndex...] } | null,
    *         digitFix: true, estimated: true when the features were guessed by estimateAreas
-   *         rather than given as a boundary file }
+   *         rather than given as a boundary file,
+   *         formats: { group: "DD" | "DDM" | "DMS" } how the rest of each group's column is typed }
    * Returns one result per row:
    *   { id, status: ok|fixed|choose|outside|failed|empty, lat, lon, confidence,
    *     notes[], candidates[], chosen }
@@ -640,19 +687,31 @@
           return res;
         }
       }
+      // No boundary file: the area is only a guess from the other rows, so a reading just
+      // outside it (within ESTIMATE_TRUST_KM) still counts, at a small cost.
+      const nearFn = opts.estimated ? (lon, lat) => {
+        const f = target.find(t => kmToBox(lat, lon, t.bbox) <= ESTIMATE_TRUST_KM);
+        return f ? { index: f.index, near: true } : null;
+      } : null;
+      const grow = opts.estimated ? 0.3 : 0;
+      const wide = [ bbox[0] - grow * 1.2, bbox[1] - grow, bbox[2] + grow * 1.2, bbox[3] + grow ];
       let cands = [];
-      for (const p of pairsFor(prep, bbox)) {
+      for (const p of pairsFor(prep, wide)) {
         if (p.cost === 0 && prep.clean) {
           continue;
         }
-        const f = featureAt(target, p.lon, p.lat);
+        const f = featureAt(target, p.lon, p.lat) || (nearFn && nearFn(p.lon, p.lat));
         if (f) {
-          cands.push({ ...p, feature: f.index });
+          cands.push(f.near ? { ...p, cost: p.cost + 1, notes: p.notes.concat("just outside the estimated area"), feature: f.index } : { ...p, feature: f.index });
         }
       }
       if (!cands.length && allowDigit) {
-        cands = digitFixPairs(prep, target, bbox);
+        cands = digitFixPairs(prep, target, wide, 40, nearFn);
       }
+      // The rest of the column is typed one way (DMS, say): readings in that format come first,
+      // also when two readings land on the same spot (26°44.00' and 26°44'00").
+      const fmt = opts.formats && row.group != null ? opts.formats[row.group] : null;
+      for (const c of cands) c.fmtCost = fmt && c.format ? c.format.filter(f => f !== fmt).length * FORMAT_MISMATCH : 0;
       cands = dedupe(cands);
       if (!cands.length) {
         res.notes = [ prep.clean ? "outside the boundary and no correction lands inside" : "no reading of these numbers lands inside the boundary" ];
@@ -694,6 +753,7 @@
         c.distKm = vc ? km(c.lat, c.lon, vc.lat, vc.lon) : null;
         // A known village location counts for more than an estimate from the other rows.
         c.score = c.cost + (c.distKm == null ? 0 : vc.ref ? Math.min(6, c.distKm / 2) : Math.min(3, c.distKm / 5));
+        c.score += c.fmtCost || 0;
         if (vc && vc.ref) c.refName = vc.name;
       }
       cands.sort((a, b) => a.score - b.score);

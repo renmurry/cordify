@@ -166,5 +166,38 @@ const tight2 = R.buildFeature({ name: "Box", rings: [ [ [ 94.9, 26.7 ], [ 95.2, 
 [ r ] = R.repairRows([ { id: 0, text: "26.56, 95.04", village: "Kilo" } ], { features: [ tight2 ], places });
 expect("a valid point at its village's location, outside the boundary, can be kept", r.status === "outside" && /village locations file/.test(r.notes[0]) && r.typed.lat === 26.56, r);
 
+/* ---------- marks typed as letters, words or colons; Excel's leftovers ---------- */
+
+const C = require("../assets/js/core.js");
+const readsAs = (t, lat) => { const c = R.cleanText(t); return Math.abs(C.parseCoord(c.text, "lat") - lat) < 1e-9 && c.notes.every(n => n.cost === 0); };
+expect("25d43m54s N is DMS", readsAs("25d43m54s N", 25 + 43 / 60 + 54 / 3600));
+expect("25 deg 43 min 54 sec N is DMS", readsAs("25 deg 43 min 54 sec N", 25 + 43 / 60 + 54 / 3600));
+expect("25:43:54 is DMS", readsAs("25:43:54", 25 + 43 / 60 + 54 / 3600));
+expect("25:43.9 is DDM", readsAs("25:43.9", 25 + 43.9 / 60));
+expect("2.5735E+01 is 25.735", readsAs("2.5735E+01", 25.735));
+expect("a broken degree sign (Â°) is read", readsAs("25Â°43'54\" N", 25 + 43 / 60 + 54 / 3600));
+expect("1450M elevation is not read as minutes", R.splitCell("25.7, 94.3, 1450M").parts.length === 2);
+expect("25°43'54S stays south", C.parseCoord(R.cleanText("25°43'54S").text, "lat") < 0);
+let sc = R.splitCell("(25.6631, 94.47)");
+expect("brackets around a pair", sc.parts.length === 2 && sc.parts[0].text === "25.6631" && sc.parts[1].text === "94.47", sc);
+sc = R.splitCell("25.79/93.78");
+expect("a slash between the two values", sc.parts.length === 2 && sc.parts[1].text === "93.78", sc);
+sc = R.splitCell("26.08861\t26.088612\n94.729061\n94.72");
+expect("each value typed twice: the more precise copies", sc.parts.length === 2 && sc.parts[0].text === "26.088612" && sc.parts[1].text === "94.729061", sc);
+
+/* ---------- the rest of the column, and the edge of an estimated area ---------- */
+
+const area = R.buildFeature({ rings: [ [ [ 93.5, 25.2 ], [ 95.3, 25.2 ], [ 95.3, 27.1 ], [ 93.5, 27.1 ], [ 93.5, 25.2 ] ] ] }, 0);
+let [ pk ] = R.repairRows([ { id: 0, latText: "264400", lonText: "950100", group: "S" } ], { features: [ area ], digitFix: true, estimated: true, formats: { S: "DMS" } });
+expect("packed digits in a DMS column read as DMS", near(pk.lat, 26 + 44 / 60) && near(pk.lon, 95 + 1 / 60), pk);
+[ pk ] = R.repairRows([ { id: 0, latText: "264400", lonText: "950100", group: "S" } ], { features: [ area ], digitFix: true, estimated: true });
+expect("...and as decimal degrees when nothing says otherwise", near(pk.lat, 26.44), pk);
+[ pk ] = R.repairRows([ { id: 0, latText: "-25.565", lonText: "94.3" } ], { features: [ area ], digitFix: true, estimated: true });
+expect("a stray minus sign is dropped when that lands inside", near(pk.lat, 25.565) && pk.notes.some(n => /minus sign ignored/.test(n)), pk);
+[ pk ] = R.repairRows([ { id: 0, latText: "25.10x", lonText: "94.40x" } ], { features: [ area ], digitFix: true, estimated: true });
+expect("an estimated area takes a reading just outside it", near(pk.lat, 25.1) && pk.status !== "failed" && pk.notes.some(n => /just outside/.test(n)), pk);
+[ pk ] = R.repairRows([ { id: 0, latText: "25.10x", lonText: "94.40x" } ], { features: [ area ], digitFix: true });
+expect("...but a boundary file does not", pk.status === "failed" || pk.status === "outside" || !(pk.lat < 25.2), pk);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

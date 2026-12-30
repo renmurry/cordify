@@ -9,7 +9,7 @@
 // Bump CACHE_NAME whenever you ship changes you want users to receive.
 // This copy's folder on the site, e.g. /cordify/
 const BASE = new URL('./', self.location).pathname;
-const CACHE_NAME = 'cordify-cache-v37';
+const CACHE_NAME = 'cordify-cache-v38';
 const NETWORK_WAIT_MS = 3000;
 const PRECACHE = [
   './',

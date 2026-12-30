@@ -43,7 +43,7 @@
   function getWorker() {
     if (worker || typeof Worker === "undefined") return worker;
     try {
-      worker = new Worker("./assets/js/batch-worker.js?v=19");
+      worker = new Worker("./assets/js/batch-worker.js?v=20");
     } catch (e) {
       return null;
     }
@@ -1051,7 +1051,7 @@
     if (!out || busy || !R) return;
     setBusy(true, "Repairing the rows that couldn't be read…");
     try {
-      const rows = [], back = [], farBack = [];
+      const rows = [], back = [], farBack = [], formats = {};
       for (const name of out.names) {
         const set = out.sets[name], s = state.sheets[name];
         const failed = [];
@@ -1091,7 +1091,13 @@
         const step = Math.max(1, Math.ceil(ok.length / ANCHORS));
         for (let k = 0; k < ok.length; k += step) {
           const i = ok[k];
-          rows.push({ id: rows.length, text: `${set.lat[i]}, ${set.lon[i]}`, group: name, village: villageOf(i) });
+          rows.push({ id: rows.length, text: `${set.lat[i]}, ${set.lon[i]}`, group: name, village: villageOf(i), anchor: true });
+        }
+        // How the rest of the column is typed (DMS, say), so an odd cell is read that way first.
+        if (!set.big) {
+          const cfg = s.mode === "one" ? { mode: "one", one: s.one } : { mode: "two", lat: s.lat, lon: s.lon };
+          const f = B.columnFormat(ok.filter((_, k) => k % step === 0).map(i => B.latText(s.aoa[set.rowIndex[i]], cfg)));
+          if (f) formats[name] = f;
         }
       }
       if (!back.length && !farBack.length) {
@@ -1106,7 +1112,8 @@
         groupFeatures = Ref.groupFeatures(rows, features, savedB.src).groupFeatures;
         how = `your saved boundary “${savedB.name}”`;
       } else {
-        const est = R.estimateAreas(rows);
+        // The area comes from the rows that converted, not from the ones being repaired.
+        const est = R.estimateAreas(rows.filter(r => r.anchor));
         if (!est.features.length) {
           setBusy(false);
           status("Too few rows converted to estimate the area. Load a boundary in the Repair tab (Advanced mode) and try again.", "bad", "tab");
@@ -1118,7 +1125,7 @@
         how = "an area estimated from the rows that converted (a boundary saved in the Repair tab makes this more reliable)";
       }
       const places = savedP && Array.isArray(savedP.list) && savedP.list.length ? R.buildPlaces(savedP.list) : null;
-      const res = R.repairRows(rows, { features, groupFeatures, digitFix: true, estimated, places });
+      const res = R.repairRows(rows, { features, groupFeatures, digitFix: true, estimated, places, formats });
       const tally = { fixed: 0, check: 0, left: 0 };
       for (const b of back) {
         const r = res[b.k];

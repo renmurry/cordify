@@ -75,5 +75,18 @@ t = S.readTyped("26 55 24.3 N 95 02 04.3 E");
 expect("typed correction: DMS", t && near(t.lat, 26.92341666666667));
 expect("typed nonsense is refused", S.readTyped("hello") === null && S.readTyped("999, 999") === null);
 
+/* ---------- degree sign first, letters for marks, a point far from the rest ---------- */
+
+let f2 = find(`P1: °26 19' 19" N  °94 30' 47" E`);
+expect("degree sign typed before the number", f2.length === 1 && near(f2[0].lat, 26 + 19 / 60 + 19 / 3600) && near(f2[0].lon, 94 + 30 / 60 + 47 / 3600), f2);
+f2 = find("P2: 26d05m29s N 94d15m47s E");
+expect("letters for the marks", f2.length === 1 && near(f2[0].lat, 26 + 5 / 60 + 29 / 3600) && near(f2[0].lon, 94 + 15 / 60 + 47 / 3600), f2);
+f2 = find("P3: 26 deg 5 min 29 sec N, 94 deg 15 min 47 sec E");
+expect("words for the marks", f2.length === 1 && near(f2[0].lat, 26 + 5 / 60 + 29 / 3600), f2);
+const pts = [ "25.674722, 94.108611", "25.906389, 93.7275", "26.321944, 94.513056", "26.091389, 94.263056", "25.966667, 94.516667", "2.108333, 94.833333" ];
+f2 = find(pts.map((p, i) => `GCP-${i + 1} ${p}`).join("\n"));
+expect("a point far from the rest is marked check", f2.length === 6 && f2[5].status === "check" && /far from the other points/.test(f2[5].note) && f2.slice(0, 5).every(p => p.status === "ok"), f2.map(p => p.status));
+expect("fewer than 5 points: nothing is called far", find("A 25.674722, 94.108611\nB 2.108333, 94.833333").every(p => p.status === "ok"));
+
 console.log(`\nscan-core: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

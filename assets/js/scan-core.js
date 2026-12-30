@@ -32,7 +32,11 @@
   const DDM = `${lead}-?\\d{1,3}\\s*[°º˚]\\s*\\d{1,2}[.,]\\d+\\s*['′’]?${trail}`;
   // 26.923417  (at least three decimals, or it is probably not a coordinate)
   const DD = `${lead}-?\\d{1,3}\\.\\d{3,}\\s*°?${trail}`;
-  const VALUE = `(?:${DMS}|${DMS_BARE}|${DDM}|${DD})`;
+  // 26d55m24s N, 26 deg 55 min 24 sec N  (letters or words for the marks)
+  const DMS_WORDS = `${lead}\\d{1,3}\\s*(?:deg|d)\\s*\\d{1,2}\\s*(?:min|m)\\s*\\d{1,2}(?:[.,]\\d+)?\\s*(?:sec|s)?${trail}`;
+  // °26 55' 24" N  (the degree sign typed before the number)
+  const DEG_FIRST = `${lead}°\\s*\\d{1,3}\\s+\\d{1,2}\\s*['′’‘\`´]\\s*\\d{1,2}(?:[.,]\\d+)?\\s*(?:"|″|”|“|''|′′)?${trail}`;
+  const VALUE = `(?:${DMS_WORDS}|${DEG_FIRST}|${DMS}|${DMS_BARE}|${DDM}|${DD})`;
   const PAIR = new RegExp(
     `(?:\\blat(?:itude)?\\b\\.?\\s*[:=-]?\\s*)?(${VALUE})\\s*(?:[,;/|]|\\band\\b)?\\s*(?:\\blon(?:g(?:itude)?)?\\b\\.?\\s*[:=-]?\\s*)?(${VALUE})`, "gi");
 
@@ -56,6 +60,10 @@
 
   function tidyValue(v) {
     return v.trim()
+      .replace(/^([NSEW]\s*)?°\s*(\d{1,3})\s+/i, "$1$2° ")       // °26 55' -> 26° 55'
+      .replace(/(\d)\s*(?:deg|d)\s*(?=\d)/gi, "$1°")             // 26d55m24s -> 26°55'24"
+      .replace(/(°\s*\d+(?:[.,]\d+)?)\s*(?:min|m)(?![a-z])/gi, "$1'")
+      .replace(/('\s*\d+(?:[.,]\d+)?)\s*(?:sec|s)(?![a-z])/gi, '$1"')
       .replace(/[′’‘`´]/g, "'").replace(/[″”“]|''/g, '"')
       .replace(/[º˚*]/g, "°")
       .replace(/(\d)\s*o\s*(?=\d)/gi, "$1°")          // 26o55 -> 26°55
@@ -123,7 +131,29 @@
       seen.add(key);
       out.push({ index, end, raw: text.slice(index, end).replace(/\s+/g, " ").trim(), name: nameBefore(text, m.index), ...r });
     }
+    flagFar(out);
     return out;
+  }
+
+  // A point far from all the others on the page is usually a typing slip (2°6' for 26°6'):
+  // it is kept, but marked "check". Needs at least 5 points to judge.
+  function flagFar(list) {
+    const ok = list.filter(p => p.lat !== null);
+    if (ok.length < 5) return;
+    const med = a => { const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1]; };
+    const la = med(ok.map(p => p.lat)), lo = med(ok.map(p => p.lon));
+    const km = p => {
+      const r = Math.PI / 180, dLat = (p.lat - la) * r, dLon = (p.lon - lo) * r;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(la * r) * Math.cos(p.lat * r) * Math.sin(dLon / 2) ** 2;
+      return 12742 * Math.asin(Math.sqrt(a));
+    };
+    const limit = Math.max(25, 6 * med(ok.map(km)));
+    for (const p of ok) {
+      const d = km(p);
+      if (d <= limit) continue;
+      p.status = "check";
+      p.note = (p.note ? p.note + "; " : "") + `far from the other points (about ${Math.round(d)} km)`;
+    }
   }
 
   // Re-read text a person has typed or corrected: "lat, lon" in any accepted form.
