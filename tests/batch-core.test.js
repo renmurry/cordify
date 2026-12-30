@@ -145,5 +145,43 @@ const caoa = rowsOfSheet(csv.Sheets.Sheet1);
 B.datesAsText(csv.Sheets.Sheet1, caoa, X, false, true);
 expect("dates: a CSV keeps the date as it was typed", caoa[1][0] === "3/15/2026", caoa);
 
+/* ---------- Repair them here: what each repair result becomes ---------- */
+
+{
+  const R = require("../assets/js/repair-engine.js");
+  const good = [ "25.6751, 94.1086", "25.9064, 93.7276", "26.7270, 95.0128", "25.6600, 94.1000", "26.1500, 94.5000", "25.9900, 94.3000" ];
+  const bad = [ [ "25.7354.", "94.3120." ], [ "25..7354", "94..3120" ], [ "25 .7354", "94 .3120" ], [ "25.7354'", "94.3120'" ], [ "'25.7354", "'94.3120" ] ];
+  const rows = bad.map((b, i) => ({ id: i, latText: b[0], lonText: b[1] })).concat(good.map((t, i) => ({ id: bad.length + i, text: t })));
+  const est = R.estimateAreas(rows);
+  const res = R.repairRows(rows, { features: est.features, groupFeatures: est.groupFeatures, digitFix: true, estimated: true });
+  bad.forEach((b, i) => {
+    const o = B.repairOutcome(res[i]);
+    expect(`repair keeps a value it reads after tidying (${b[0]})`, o.kind === "fixed" && Math.abs(res[i].lat - 25.7354) < 1e-9 && Math.abs(res[i].lon - 94.312) < 1e-9, { o, r: res[i] });
+  });
+  expect("a tidied value says why", B.repairOutcome({ status: "ok", lat: 1, lon: 2, notes: [] }).note === "stray marks tidied up");
+  expect("several readings: a best guess", B.repairOutcome({ status: "choose", lat: 1, lon: 2, notes: [ "x" ] }).kind === "check");
+  expect("nothing fits: left with a reason", B.repairOutcome({ status: "failed", lat: null, lon: null, notes: [] }).kind === null && B.repairOutcome({ status: "failed", notes: [] }).note === "no reading fits the area");
+}
+
+/* ---------- far from the rest: another reading of the same digits ---------- */
+
+{
+  const R = require("../assets/js/repair-engine.js");
+  const good = [ "25.6751, 94.1086", "25.9064, 93.7276", "26.7270, 95.0128", "25.6600, 94.1000", "26.1500, 94.5000", "25.9900, 94.3000", "26.3200, 94.5200", "25.7000, 94.2000" ];
+  const far = [ [ `2°5'43" N`, `94°18'43" E`, 25 + 43 / 60, 94 + 18 / 60 + 43 / 3600 ], [ "2.57354", "94.3120", 25.7354, 94.312 ], [ "25.7354", "9.43120", 25.7354, 94.312 ] ];
+  const rows = far.map((f, i) => ({ id: i, latText: f[0], lonText: f[1] })).concat(good.map((t, i) => ({ id: far.length + i, text: t })));
+  const est = R.estimateAreas(rows.slice(far.length));
+  const res = R.repairRows(rows, { features: est.features, groupFeatures: est.groupFeatures, digitFix: true, estimated: true });
+  far.forEach((f, i) => {
+    const typed = B.readRow([ f[0], f[1] ], { mode: "two", lat: 0, lon: 1 });
+    const g = B.farGuess(res[i], typed.lat, typed.lon, R.km);
+    expect(`far row gets a best guess from its own digits (${f[0]} | ${f[1]})`, g && g.repaired === "check" && Math.abs(g.lat - f[2]) < 1e-6 && Math.abs(g.lon - f[3]) < 1e-6 && /typed value reads as/.test(g.check), { g, r: res[i] });
+  });
+  expect("a far row that repair leaves alone keeps what was typed", B.farGuess({ status: "failed", lat: null, notes: [] }, 2, 94, R.km) === null);
+  expect("a guess equal to what was typed is no guess", B.farGuess({ status: "ok", lat: 2, lon: 94, notes: [] }, 2, 94, R.km) === null);
+  const checks = new Map([ [ 3, "far from the other points: about 2600 km from the middle of this sheet" ], [ 5, "low precision: typed to about 10 km" ] ]);
+  expect("farRows picks only the far ones", same(B.farRows(checks), [ 3 ]));
+}
+
 console.log(`\nbatch-core: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
