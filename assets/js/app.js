@@ -26,6 +26,106 @@ function initCordifyApp() {
       const p = window.CordifyGrid ? window.CordifyGrid.project(lat, lon) : null;
       return p && !p.error ? p : undefined;
     };
+    // ---- Usual area (home-area.js): learned from saved points, or a centre and radius ----
+    const AREA_KEY = "cordify_area";
+    // Kept in memory too, so it works where the browser blocks storage.
+    let areaSaved = null;
+    const areaPrefs = () => {
+      if (areaSaved) return areaSaved;
+      try {
+        areaSaved = JSON.parse(localStorage.getItem(AREA_KEY) || "{}") || {};
+      } catch {
+        areaSaved = {};
+      }
+      return areaSaved;
+    };
+    let areaCache = null, areaStamp = "";
+    function currentArea() {
+      const H = window.CordifyHomeArea;
+      if (!H) return null;
+      const p = areaPrefs(), mode = p.mode || "learn";
+      if (mode === "off") return null;
+      if (mode === "circle") return H.parseCentre(p.centre, parseFloat(p.radius));
+      const pts = (window.historyStore ? window.historyStore.getAll() : []).filter(r => Number.isFinite(r.lat) && Number.isFinite(r.lon));
+      const stamp = `${pts.length}:${pts[0] ? pts[0].lat + "," + pts[0].lon : ""}`;
+      if (stamp !== areaStamp) {
+        areaStamp = stamp;
+        areaCache = H.fromPoints(pts.map(r => ({ lat: r.lat, lon: r.lon })));
+      }
+      return areaCache;
+    }
+    function areaNote() {
+      const el = document.getElementById("area-note");
+      if (!el || !window.CordifyHomeArea) return;
+      const p = areaPrefs(), mode = p.mode || "learn", a = currentArea();
+      el.classList.toggle("bad", mode === "circle" && !a && !!(p.centre || p.radius));
+      el.textContent = mode === "off" ? "" : a ? `Usual area: ${a.label}.` :
+        mode === "circle" ? (p.centre || p.radius ? "Couldn't read that centre and radius. Example: 25.67, 94.11 and 150." : "Enter a centre and a radius.") :
+        `Save at least ${window.CordifyHomeArea.MIN_POINTS} points and Cordify learns your usual area from them.`;
+    }
+    function initArea() {
+      const sel = document.getElementById("area-mode"), centre = document.getElementById("area-centre"), radius = document.getElementById("area-radius");
+      if (!sel) return;
+      const p = areaPrefs();
+      sel.value = p.mode || "learn";
+      centre.value = p.centre || "";
+      radius.value = p.radius || "";
+      const sync = () => {
+        const circle = sel.value === "circle";
+        document.getElementById("area-centre-wrap").hidden = !circle;
+        document.getElementById("area-radius-wrap").hidden = !circle;
+        areaSaved = { mode: sel.value, centre: centre.value.trim(), radius: radius.value.trim() };
+        try {
+          localStorage.setItem(AREA_KEY, JSON.stringify(areaSaved));
+        } catch {}
+        areaNote();
+        updateDmsResult(false);
+        updateDdResult(false);
+      };
+      sel.addEventListener("change", sync);
+      centre.addEventListener("input", sync);
+      radius.addEventListener("input", sync);
+      document.getElementById("area-centre-wrap").hidden = sel.value !== "circle";
+      document.getElementById("area-radius-wrap").hidden = sel.value !== "circle";
+      areaNote();
+    }
+    const fmtPair = (lat, lon) => `${+lat.toFixed(6)}, ${+lon.toFixed(6)}`;
+    // A "Did you mean" line under a card. Nothing changes until the person presses Use this.
+    function showSuggest(card, text, s) {
+      const el = document.getElementById(card === "dms" ? "sug-dms" : "sug-dd");
+      if (!el) return;
+      el.replaceChildren();
+      el.hidden = !text;
+      if (!text) return;
+      el.append(text);
+      if (s) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn-quiet";
+        b.textContent = "Use this";
+        b.addEventListener("click", () => {
+          const pair = document.getElementById(card === "dms" ? "dms_pair" : "dd_pair");
+          pair.value = fmtPair(s.lat, s.lon);
+          applyPair(card);
+        });
+        el.append(" ", b);
+      }
+    }
+    const didYouMean = s => `Did you mean ${fmtPair(s.lat, s.lon)}?${s.sure ? "" : " (a best guess, check it)"} ${s.why ? "(" + s.why + ")" : ""}`.trim();
+    // After each conversion: a reading to offer for text that could not be read, or a warning
+    // for a point far outside the usual area (with another reading of its digits, if one fits).
+    function areaHint(card, text, lat, lon) {
+      const H = window.CordifyHomeArea;
+      if (!H || !text || !window.CordifyRepair) return showSuggest(card, "");
+      const area = currentArea();
+      if (lat === null || lon === null) {
+        const s = H.suggest(text, area);
+        return showSuggest(card, s ? didYouMean(s) : "", s);
+      }
+      const f = H.farCheck(text, lat, lon, area);
+      if (!f) return showSuggest(card, "");
+      showSuggest(card, `This point is about ${f.km.toLocaleString()} km outside your usual area.` + (f.suggestion ? " " + didYouMean(f.suggestion) : ""), f.suggestion);
+    }
     // History lives in historyStore.js (IndexedDB). These are the records as this screen shows them.
     const Store = () => window.historyStore;
     function getHistory() {
@@ -103,6 +203,8 @@ function initCordifyApp() {
         }, 100);
       });
       Tabs.show("convert");
+      initArea();
+      Promise.resolve(window.historyStore && window.historyStore.ready).then(areaNote, () => {});
       document.getElementById("btn-dms2dd")?.addEventListener("click", () => updateDmsResult(true));
       document.getElementById("btn-dd2dms")?.addEventListener("click", () => updateDdResult(true));
       document.getElementById("btn-clear-dms")?.addEventListener("click", clearDmsInputs);
@@ -525,6 +627,7 @@ function initCordifyApp() {
         setInvalid(pairId, true);
         document.getElementById(isDms ? "dd_result" : "dms_result").value = "";
         showErr(isDms ? "err-dms" : "err-dd", isDms ? `Couldn't read this pair. Example: 12°34'56" N, 77°35'12" E` : "Couldn't read this pair. Example: 12.582417, 77.586667");
+        areaHint(card, raw, null, null);
         return false;
       }
       let [ a, b ] = parts;
@@ -549,6 +652,7 @@ function initCordifyApp() {
       // "Keep an Excel sheet" (sheet.js) adds the point too when it is switched on.
       const sheetMsg = window.CordifySheet ? window.CordifySheet.onSave(rec) : null;
       showFeedback(sheetMsg ? `Saved to history · ${sheetMsg}` : "Saved to history", "success");
+      areaNote();
     }
     // DMS -> DD. save=false: live preview only; save=true: also add to history.
     function updateDmsResult(save) {
@@ -580,6 +684,7 @@ function initCordifyApp() {
         setInvalid("dms_pair", false);
       }
       showErr("err-dms", err);
+      areaHint("dms", latStr && lonStr ? fieldValue("dms_pair") || `${latStr}, ${lonStr}` : "", lat, lon);
       if (!save || !ok || err) {
         return false;
       }
@@ -624,6 +729,7 @@ function initCordifyApp() {
         setInvalid("dd_pair", false);
       }
       showErr("err-dd", err);
+      areaHint("dd", latStr && lonStr ? fieldValue("dd_pair") || `${latStr}, ${lonStr}` : "", lat, lon);
       if (!save || !ok || err) {
         return false;
       }

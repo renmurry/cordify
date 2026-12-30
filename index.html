@@ -59,6 +59,25 @@
           </label>
         </div>
       </section>
+      <section class="card sheet-bar grid-bar area-bar" aria-label="Usual area">
+        <label class="field">
+          <span class="field-label">Usual area <button type="button" class="help" aria-label="About the usual area" data-tip="Where your points usually are. A point far outside it gets a warning, and a value typed wrong (2°5'43&quot; for 25°43', 2.57354 for 25.7354) gets a “Did you mean” suggestion. Nothing is changed unless you press Use this.">?</button></span>
+          <select id="area-mode">
+            <option value="learn">Learn from my saved points</option>
+            <option value="circle">A centre and a radius…</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <label class="field" id="area-centre-wrap" hidden>
+          <span class="field-label">Centre (latitude, longitude)</span>
+          <input id="area-centre" type="text" autocomplete="off" placeholder="e.g. 25.67, 94.11">
+        </label>
+        <label class="field" id="area-radius-wrap" hidden>
+          <span class="field-label">Radius (km)</span>
+          <input id="area-radius" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 150">
+        </label>
+        <p class="hint grid-note" id="area-note" aria-live="polite"></p>
+      </section>
       <section class="card sheet-bar grid-bar" aria-label="Grid coordinates">
         <label class="field">
           <span class="field-label">Also give Easting / Northing <button type="button" class="help" aria-label="About Easting and Northing" data-tip="Adds grid coordinates in metres to every result, to saved history, to the sheet and to Batch convert. Input is always read as WGS 84 latitude/longitude.">?</button></span>
@@ -141,6 +160,7 @@
             </div>
           </div>
           <div class="error" id="err-dms" role="alert"></div>
+          <div class="suggest" id="sug-dms" aria-live="polite" hidden></div>
 
           <textarea class="result" id="dd_result" readonly rows="2" aria-label="Decimal degrees result" placeholder="The result appears here as you type"></textarea>
 
@@ -182,6 +202,7 @@
             </label>
           </div>
           <div class="error" id="err-dd" role="alert"></div>
+          <div class="suggest" id="sug-dd" aria-live="polite" hidden></div>
 
           <textarea class="result" id="dms_result" readonly rows="2" aria-label="DMS result" placeholder="The result appears here as you type"></textarea>
 
@@ -559,8 +580,9 @@
   <script src="./assets/js/db.js?v=1"></script>
   <script src="./assets/js/historyStore.js?v=2"></script>
   <script src="./assets/js/tabs.js?v=1"></script>
-  <script src="./assets/js/app.js?v=20"></script>
+  <script src="./assets/js/app.js?v=21"></script>
   <script src="./assets/js/repair-engine.js?v=7"></script>
+  <script src="./assets/js/home-area.js?v=1"></script>
   <script src="./assets/js/xlsx-color.js?v=1"></script>
   <script src="./assets/js/reference.js?v=1"></script>
   <script src="./assets/js/repair-ui.js?v=16"></script>
@@ -569,12 +591,12 @@
   <script src="./assets/js/versions.js?v=2"></script>
   <script src="./assets/js/pinpoint.js?v=3"></script>
   <script src="./assets/js/systems.js?v=3"></script>
-  <script src="./assets/js/batch-core.js?v=9"></script>
+  <script src="./assets/js/batch-core.js?v=10"></script>
   <script src="./assets/js/habits.js?v=1"></script>
   <script src="./assets/js/report.js?v=1"></script>
   <script src="./assets/js/geo-io.js?v=4"></script>
   <script src="./assets/js/gis-export.js?v=4"></script>
-  <script src="./assets/js/batch.js?v=19"></script>
+  <script src="./assets/js/batch.js?v=20"></script>
   <script src="./assets/js/sheet.js?v=6"></script>
   <script src="./assets/js/scan-core.js?v=2"></script>
   <script src="./assets/js/scan.js?v=4"></script>

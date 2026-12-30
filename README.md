@@ -17,6 +17,12 @@ formats, with history, mapping, and batch (spreadsheet) conversion.
   Grid, a few other systems by EPSG code, or any system you paste as proj4 or
   WKT text (including 7-parameter datum shifts). Input is always read as
   WGS 84 latitude/longitude.
+- **Usual area** — Cordify learns where your points usually are from the
+  points you save (or you set a centre and a radius). A point far outside it
+  gets a warning, and a value typed wrong gets a "Did you mean …?" with a
+  Use this button: `25 7354`, `25.7354.`, `'25.7354`, swapped latitude and
+  longitude, `2.57354` for `25.7354`, or `2°5'43"` for `25°43'`. Nothing is
+  changed until you press it.
 - **Keep an Excel sheet** — switch it on in the Convert tab and every conversion
   you save (Enter or "Save to history") is also added as a row: Name/ID (counts
   up automatically, e.g. GCP-01 → GCP-02), decimal degrees, DMS, degrees +
@@ -185,6 +191,7 @@ assets/icons/            App icons (192px, 512px)
 service-worker.js        Offline caching (PWA)
 manifest.json            PWA configuration
 assets/js/repair-engine.js  Coordinate repair logic (no UI; also runs in Node)
+assets/js/home-area.js   The usual area and the "Did you mean" readings in the paste boxes (no UI; also runs in Node)
 assets/js/repair-ui.js   Repair tab: boundary/data upload, review, export
 assets/js/batch.js       Batch convert (Convert tab): the screen
 assets/js/pinpoint.js    Points to the exact wrong character in a typed coordinate (no UI; also runs in Node)
@@ -213,6 +220,7 @@ tests/pinpoint.test.js   Wrong-character tests
 tests/habits.test.js     Typing-habit tests
 tests/systems.test.js    Coordinate-system tests (made-up values)
 tests/report.test.js     Scan-first report tests (made-up values)
+tests/home-area.test.js  Usual-area and "Did you mean" tests
 package.json             Test tooling only (the app needs no install)
 ```
 
