@@ -119,6 +119,29 @@
     return pinned({ error: la.error || lo.error, mistyped: la.mistyped || lo.mistyped }, String(la.error ? a : b), la.error ? "lat" : "lon");
   }
 
+  // What "Repair them here" does with one repair result: { kind: "fixed" | "check" | null, note }.
+  // "ok" means the repair read the value once stray marks were tidied (25.7354., 25..7354,
+  // '25.7354): one clear reading, so it counts as fixed like any other.
+  function repairOutcome(r) {
+    const notes = (r.notes || []).filter(n => !/^read as /.test(n)).slice(0, 3);
+    if (r.lat == null || ![ "fixed", "choose", "ok" ].includes(r.status)) return { kind: null, note: notes.join("; ") || "no reading fits the area" };
+    if (r.status === "ok" && !notes.length) notes.push("stray marks tidied up");
+    return { kind: r.status === "choose" ? "check" : "fixed", note: notes.join("; ") };
+  }
+
+  // Converted rows that qualityChecks found far from the rest of the sheet.
+  const farRows = checks => [ ...checks ].filter(([ , why ]) => /far from the other points/.test(why)).map(([ i ]) => i);
+
+  // A converted row far from the others: the repair's reading of the same digits inside the
+  // area, as a best guess to check. Null when it found none or only what was typed.
+  function farGuess(r, typedLat, typedLon, km) {
+    const { kind, note } = repairOutcome(r);
+    if (!kind || km(r.lat, r.lon, typedLat, typedLon) < 1) return null;
+    const typed = `${+typedLat.toFixed(6)}, ${+typedLon.toFixed(6)}`;
+    const reason = note.replace(/^the original value looks valid but is outside the boundary — confirm this correction;?\s*/, "");
+    return { lat: r.lat, lon: r.lon, repaired: "check", check: `best guess for a point far from the others (typed value reads as ${typed}): ${reason || "another reading of the same digits"}` };
+  }
+
   const statusOf = res => res.empty ? EMPTY : res.lat !== undefined ? OK : res.mistyped ? MISTYPED : FAILED;
   // The original coordinate text of a row, as shown in the preview.
   const rawOf = (r, cfg) => cfg.mode === "one" ? String(r[cfg.one] ?? "") : `${r[cfg.lat] ?? ""}  |  ${r[cfg.lon] ?? ""}`;
@@ -383,7 +406,7 @@
 
   return {
     EMPTY, OK, FAILED, MISTYPED, BLANK, readOne, readPair, readRow, statusOf, rawOf, detect,
-    precisionOf, qualityChecks, STATUS_COLS, kindOf, nice,
+    precisionOf, qualityChecks, repairOutcome, farRows, farGuess, STATUS_COLS, kindOf, nice,
     parseCsvRecord, splitCsvRecords, sniffDelimiter, csvCell, recordEnds, outCols, gridCells, datesAsText
   };
 });

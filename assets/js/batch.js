@@ -43,7 +43,7 @@
   function getWorker() {
     if (worker || typeof Worker === "undefined") return worker;
     try {
-      worker = new Worker("./assets/js/batch-worker.js?v=18");
+      worker = new Worker("./assets/js/batch-worker.js?v=19");
     } catch (e) {
       return null;
     }
@@ -305,8 +305,8 @@
   function resOf(set, i) {
     const st = set.status[i];
     if (st === BC().EMPTY) return { empty: true };
-    if (st === BC().OK) return { lat: set.lat[i], lon: set.lon[i], check: set.checks ? set.checks.get(i) : undefined };
     const fixed = set.repaired && set.repaired.get(i);
+    if (st === BC().OK) return fixed ? { ...fixed } : { lat: set.lat[i], lon: set.lon[i], check: set.checks ? set.checks.get(i) : undefined };
     if (fixed) return { ...fixed };
     const note = set.repairNotes && set.repairNotes.get(i);
     return { error: (set.errors ? set.errors.get(i) || "" : "") + (note ? `; Repair: ${note}` : "") };
@@ -323,7 +323,7 @@
     clearResults();
     setBusy(true, "Starting…");
     const B = BC();
-    const out = { f, sets: {}, names, ok: 0, failed: 0, empty: 0, mistyped: 0, check: 0, coarse: [] };
+    const out = { f, sets: {}, names, ok: 0, failed: 0, empty: 0, mistyped: 0, check: 0, far: 0, coarse: [] };
     const datum = datumOf();
     try {
       for (const n of names) {
@@ -355,6 +355,7 @@
         // Converted rows worth a second look: far from the rest, duplicated, or typed too roughly.
         const checks = B.qualityChecks(m.lat, m.lon, m.status, m.precision, idx.map(i => i + 1));
         out.check += checks.size;
+        out.far += B.farRows(checks).length;
         if (checks.coarse) out.coarse.push([ n, checks.coarse ]);
         out.sets[n] = { n: idx.length, lat: m.lat, lon: m.lon, status: m.status, rowIndex: Int32Array.from(idx), errors: new Map(m.errors), checks };
         for (let i = 0; i < m.status.length; i++) {
@@ -403,7 +404,7 @@
       (out.check ? ` ${count(out.check)} converted row${out.check === 1 ? " is" : "s are"} worth checking (far from the rest, a duplicate, or typed roughly).` : "") +
       (out.coarse.length ? ` ${coarseText(out.coarse)}` : "");
     out.repaired = settled ? { fixed: 0, check: settled, left: out.failed - settled, habit: settled } : undefined;
-    status(msg, out.failed || out.check ? (out.ok ? "warn" : "bad") : "good", out.failed > 0 ? "both" : null);
+    status(msg, out.failed || out.check ? (out.ok ? "warn" : "bad") : "good", out.failed > 0 || out.far > 0 ? "both" : null);
     const any = out.ok + out.failed > 0;
     $("batch-download-xlsx").disabled = !any || !!state.big;
     $("batch-download-xlsx").setAttribute("data-tip", state.big ? "A file this large does not fit in an Excel workbook. Download CSV instead; Excel and QGIS both open it." : XLSX_TIP);
@@ -1050,7 +1051,7 @@
     if (!out || busy || !R) return;
     setBusy(true, "Repairing the rows that couldn't be read…");
     try {
-      const rows = [], back = [];
+      const rows = [], back = [], farBack = [];
       for (const name of out.names) {
         const set = out.sets[name], s = state.sheets[name];
         const failed = [];
@@ -1075,15 +1076,25 @@
           back.push({ set, i, k: rows.length });
           rows.push(Object.assign(row, { id: rows.length, group: name, village: villageOf(i) }));
         }
+        // Rows that converted but sit far from the rest (2°5'43" for 25°43', 2.57354 for 25.7354):
+        // the repair tries the other readings of their digits. They are not anchors for the area.
+        const far = set.big || !set.checks ? [] : B.farRows(set.checks).filter(i => !(set.repaired && set.repaired.has(i)));
+        for (const i of far) {
+          const c = cellsOf(i);
+          const row = s.mode === "one" ? { text: String(c[0] ?? "") } : { latText: String(c[0] ?? ""), lonText: String(c[1] ?? "") };
+          farBack.push({ set, i, k: rows.length });
+          rows.push(Object.assign(row, { id: rows.length, group: name, village: villageOf(i) }));
+        }
+        const farSet = new Set(far);
         const ok = [];
-        for (let i = 0; i < set.n; i++) if (set.status[i] === B.OK) ok.push(i);
+        for (let i = 0; i < set.n; i++) if (set.status[i] === B.OK && !farSet.has(i)) ok.push(i);
         const step = Math.max(1, Math.ceil(ok.length / ANCHORS));
         for (let k = 0; k < ok.length; k += step) {
           const i = ok[k];
           rows.push({ id: rows.length, text: `${set.lat[i]}, ${set.lon[i]}`, group: name, village: villageOf(i) });
         }
       }
-      if (!back.length) {
+      if (!back.length && !farBack.length) {
         setBusy(false);
         return;
       }
@@ -1113,15 +1124,23 @@
         const r = res[b.k];
         b.set.repaired = b.set.repaired || new Map();
         b.set.repairNotes = b.set.repairNotes || new Map();
-        const note = r.notes.filter(n => !/^read as /.test(n)).slice(0, 3).join("; ");
-        if ((r.status === "fixed" || r.status === "choose") && r.lat != null) {
-          const kind = r.status === "fixed" ? "fixed" : "check";
+        const { kind, note } = B.repairOutcome(r);
+        if (kind) {
           b.set.repaired.set(b.i, { lat: r.lat, lon: r.lon, repaired: kind, check: (kind === "fixed" ? "repaired: " : "best guess, several readings fit: ") + note });
           tally[kind]++;
         } else {
           b.set.repairNotes.set(b.i, note || "no reading fits the area");
           tally.left++;
         }
+      }
+      // A far row keeps what was typed unless another reading of its digits lands in the area.
+      let guessed = 0;
+      for (const b of farBack) {
+        const g = B.farGuess(res[b.k], b.set.lat[b.i], b.set.lon[b.i], R.km);
+        if (!g) continue;
+        b.set.repaired = b.set.repaired || new Map();
+        b.set.repaired.set(b.i, g);
+        guessed++;
       }
       // A large CSV is written by the worker, which needs the repairs too.
       for (const name of out.names) {
@@ -1133,12 +1152,13 @@
       setBusy(false);
       gisButtons(false);
       $("batch-map").disabled = false;
-      const n = tally.fixed + tally.check;
+      const n = tally.fixed + tally.check + guessed;
       $("batch-view").querySelector('[value="repaired"]').hidden = !(n + byHabit);
       $("batch-view").querySelector('[value="repaired"]').textContent = `Repaired (${count(n + byHabit)})`;
       $("batch-view").querySelector('[value="failed"]').textContent = `Not converted (${count(tally.left)})`;
-      status(`Repaired ${count(n)} of the ${count(back.length)} rows that couldn't be read, using ${how}${places ? " and your saved village locations" : ""}: ` +
-        `${count(tally.fixed)} with one clear reading (yellow), ${count(tally.check)} best guesses where several readings fit (orange).` +
+      status((back.length ? `Repaired ${count(tally.fixed + tally.check)} of the ${count(back.length)} rows that couldn't be read, using ${how}${places ? " and your saved village locations" : ""}: ` +
+        `${count(tally.fixed)} with one clear reading (yellow), ${count(tally.check)} best guesses where several readings fit (orange).` : `Checked the far-off rows using ${how}.`) +
+        (farBack.length ? ` ${count(guessed)} of the ${count(farBack.length)} rows far from the others have another reading of their digits inside the area (orange best guesses; what was typed is in the note).` : "") +
         (tally.left ? ` ${count(tally.left)} still couldn't be read (red).` : "") + " Check them before using them.", tally.left ? "warn" : "good", "tab");
       renderPreview();
     } catch (err) {
